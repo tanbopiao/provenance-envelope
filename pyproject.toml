@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "provenance-envelope"
+version = "0.1.0"
+description = "Context Provenance Envelope: offline-verifiable source fingerprint, chained ledger and fail-closed sensitive gate for agent context delivery"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Huodou Cloud AIOS (火斗云智AIOS)" }]
+keywords = ["provenance", "context", "agent", "integrity", "audit-chain"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Security :: Cryptography",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+[project.scripts]
+provenance-envelope = "provenance_envelope:main"
+
+[project.urls]
+Homepage = "https://github.com/tanbopiao/provenance-envelope"
+
+[tool.setuptools]
+packages = ["provenance_envelope"]
