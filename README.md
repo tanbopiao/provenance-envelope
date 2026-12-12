@@ -16,6 +16,9 @@ Context Provenance Envelope — 参考实现（Apache-2.0，纯标准库）。
 pip install provenance-envelope
 ```
 
+- PyPI：https://pypi.org/project/provenance-envelope/
+- 源码：https://github.com/tanbopiao/provenance-envelope
+
 ## 快速上手
 
 ```bash
