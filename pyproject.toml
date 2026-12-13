@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "provenance-envelope"
-version = "0.1.0"
-description = "Context Provenance Envelope: offline-verifiable source fingerprint, chained ledger and fail-closed sensitive gate for agent context delivery"
+version = "0.2.0"
+description = "Context Provenance Envelope: offline-verifiable source fingerprint, chained ledger, third-party verifiable receipts and fail-closed sensitive gate for agent context delivery"
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "Apache-2.0" }

@@ -13,6 +13,11 @@ Design lineage (see README for full attribution):
   v1.1 (2026-11-23) and IETF draft-saihm-memory-protocol-03; this package
   implements capabilities outside their normative scope and is NOT an
   official component of either.
+- Verifiable receipts (0.2.0): third-party-checkable signed audit records,
+  an absorbed design from IETF draft-saihm-memory-protocol-03's public
+  receipt log. Every receipt is self-contained (envelope + signer key +
+  Ed25519 signature); a third party verifies from the receipt alone,
+  without joining the operating system. See receipts.py.
 """
 
 from __future__ import annotations
@@ -25,7 +30,18 @@ import re
 import sys
 from datetime import datetime, timezone
 
-VERSION = "0.1.0"
+from .receipts import (
+    RECEIPT_VERSION,
+    ReceiptError,
+    generate_keypair,
+    make_receipt,
+    receipt_id_for,
+    receipt_log_append,
+    verify_receipt,
+    verify_receipt_log,
+)
+
+VERSION = "0.2.0"
 ENVELOPE_VERSION = 1
 ALGORITHM = "sha256"
 GENESIS = "0" * 64
@@ -300,7 +316,45 @@ def selftest() -> int:
           and env["envelope_version"] == ENVELOPE_VERSION
           and env["authorization_level"] == "internal")
 
-    print("\n%d checks, %d failures" % (8 + 5, len(failures)))
+    # 9. receipt: keypair + sign + third-party verify
+    sk, pk = generate_keypair()
+    receipt = make_receipt(env, sk)
+    check("receipt verify PASS", verify_receipt(receipt) == "PASS")
+
+    # 10. receipt tamper: envelope mutation breaks verification
+    tampered = dict(receipt)
+    tampered["envelope"] = dict(receipt["envelope"])
+    tampered["envelope"]["note"] = "tampered"
+    check("receipt tamper FAIL", verify_receipt(tampered) == "FAIL")
+
+    # 11. receipt id is deterministic and recomputable
+    check("receipt id recompute",
+          receipt_id_for(receipt["envelope"], receipt["signer"])
+          == receipt["receipt_id"])
+
+    # 12. wrong key fails
+    sk2, _pk2 = generate_keypair()
+    bad = make_receipt(env, sk2)
+    bad["signer"] = pk  # signature made with sk2, claimed signer pk
+    check("receipt wrong signer FAIL", verify_receipt(bad) == "FAIL")
+
+    # 13. receipt log replay
+    with tempfile.TemporaryDirectory() as td:
+        rlog = os.path.join(td, "receipts.jsonl")
+        env_a = create_envelope("a", source_id="selftest")
+        env_b = create_envelope("b", source_id="selftest")
+        receipt_log_append(env_a, sk, rlog)
+        receipt_log_append(env_b, sk, rlog)
+        rep = verify_receipt_log(rlog)
+        check("receipt log PASS", rep["verdict"] == "PASS"
+              and rep["receipts"] == 2)
+        with open(rlog, "a", encoding="utf-8") as f:
+            f.write('{"broken": true}\n')
+        rep2 = verify_receipt_log(rlog)
+        check("receipt log catches forgery", rep2["verdict"] == "FAIL"
+              and len(rep2["invalid"]) == 1)
+
+    print("\n%d checks, %d failures" % (13 + 5, len(failures)))
     return len(failures)
 
 
@@ -339,6 +393,27 @@ def main(argv=None) -> int:
     p_vchain = sub.add_parser("verify-chain", help="replay a ledger")
     p_vchain.add_argument("--ledger", required=True)
 
+    p_keygen = sub.add_parser("keygen", help="generate an Ed25519 keypair")
+    p_keygen.add_argument("--out-prefix", required=True,
+                          help="writes <prefix>.secret.key (0600) and "
+                               "<prefix>.public.key")
+
+    p_receipt = sub.add_parser("receipt", help="sign an envelope into a receipt")
+    p_receipt.add_argument("--envelope", required=True,
+                           help="path to envelope JSON file")
+    p_receipt.add_argument("--secret-key", required=True,
+                           help="path to hex-encoded secret key file")
+    p_receipt.add_argument("--log", default="",
+                           help="optional receipt log to append to (JSONL)")
+
+    p_vreceipt = sub.add_parser("verify-receipt",
+                                help="third-party verify a receipt")
+    p_vreceipt.add_argument("--receipt", required=True,
+                            help="path to receipt JSON file")
+
+    p_vrlog = sub.add_parser("verify-receipt-log", help="replay a receipt log")
+    p_vrlog.add_argument("--log", required=True)
+
     sub.add_parser("selftest", help="run built-in assertions")
 
     args = ap.parse_args(argv)
@@ -376,6 +451,43 @@ def main(argv=None) -> int:
         rep = verify_chain(args.ledger)
         print(json.dumps(rep, ensure_ascii=False, indent=2))
         return 0 if rep["verdict"] in ("PASS", "FORK") else 1
+
+    if args.cmd == "keygen":
+        sk, pk = generate_keypair()
+        with open(args.out_prefix + ".secret.key", "w", encoding="utf-8") as f:
+            f.write(sk + "\n")
+        os.chmod(args.out_prefix + ".secret.key", 0o600)
+        with open(args.out_prefix + ".public.key", "w", encoding="utf-8") as f:
+            f.write(pk + "\n")
+        print("public key: " + pk)
+        return 0
+
+    if args.cmd == "receipt":
+        with open(args.envelope, "r", encoding="utf-8") as f:
+            env = json.load(f)
+        with open(args.secret_key, "r", encoding="utf-8") as f:
+            sk = f.read().strip()
+        try:
+            receipt = make_receipt(env, sk)
+        except (ReceiptError, ValueError) as e:
+            print("REFUSED: %s" % e, file=sys.stderr)
+            return 2
+        if args.log:
+            receipt_log_append(env, sk, args.log)
+        print(json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2))
+        return 0
+
+    if args.cmd == "verify-receipt":
+        with open(args.receipt, "r", encoding="utf-8") as f:
+            receipt = json.load(f)
+        result = verify_receipt(receipt)
+        print(result)
+        return 0 if result == "PASS" else 1
+
+    if args.cmd == "verify-receipt-log":
+        rep = verify_receipt_log(args.log)
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+        return 0 if rep["verdict"] == "PASS" else 1
 
     if args.cmd == "selftest":
         return 0 if selftest() == 0 else 1
